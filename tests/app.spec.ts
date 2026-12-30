@@ -330,3 +330,37 @@ for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さな
   await page.getByRole('button', { name: '並び替え' }).click();
   await noOverflow(page);
 });
+
+test('中身のあるカテゴリは、確認してから中身ごと削除する', async ({ page }) => {
+  await openCategory(page);
+  await addProduct(page, '洗剤', { price: '400', amount: '1000' });
+  await page.goBack();
+  await page.getByRole('button', { name: 'カテゴリの変更' }).click();
+  await page.getByRole('button', { name: 'カテゴリを削除' }).click();
+  await expect(page.getByRole('dialog', { name: 'カテゴリの削除' })).toContainText('商品1品・記録1件');
+  await page.getByRole('button', { name: 'やめる' }).last().click();
+  await expect(page.getByRole('dialog', { name: 'カテゴリの削除' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'カテゴリを削除' }).click();
+  await page.getByRole('button', { name: '削除する' }).click();
+  await expect(page.getByText('カテゴリはまだありません。')).toBeVisible();
+});
+
+test('記録が壊れていたら知らせて上書きせず、バックアップから戻せる', async ({ page }) => {
+  await openCategory(page);
+  await page.evaluate(() => new Promise<void>(resolve => {
+    const request = indexedDB.open('tanka-hikaku-v1', 1);
+    request.onsuccess = () => { const tx = request.result.transaction('data', 'readwrite'); tx.objectStore('data').put({ broken: true }, 'main'); tx.oncomplete = () => { request.result.close(); resolve(); }; };
+  }));
+  await page.goto('./');
+  await expect(page.getByRole('alert')).toContainText('記録を読み込めませんでした');
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'カテゴリを追加' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^書き出し/ })).toBeDisabled();
+  const backup = { app: 'tanka-hikaku', data: { format: 1, categories: [{ id: 'a', name: '戻した', unit: 'g' }], products: [], records: [] } };
+  await page.getByLabel('バックアップのファイル').setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  await page.getByRole('button', { name: '入れ替える' }).click();
+  await expect(page.locator('.toast')).toHaveText('読み込みました');
+  await page.goBack();
+  await page.getByRole('button', { name: 'ホームへ' }).click(); // 開いていたカテゴリは、もうない
+  await expect.poll(() => names(page)).toEqual(['戻した']);
+});

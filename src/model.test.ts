@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   addCategory, addProduct, addRecord, changeCategory, changeProduct, changeRecord, deleteCategory, deleteProduct, deleteRecord, emptyData,
-  parseData, parseNumber, shopNames, sortCategories, splitRecords, toBaseAmount, toTaxIncluded, unitPrice, type Data, type PriceRecord,
+  lowestRecord, parseData, parseNumber, pricePerUse, rankProducts, shopNames, sortCategories, sortProducts, splitRecords, toBaseAmount, toTaxIncluded, unitPrice, type Data, type PriceRecord, type Unit,
 } from './model';
 
 const sample = (): Data => ({
@@ -130,5 +130,40 @@ describe('商品と記録の変更・削除', () => {
     data = deleteProduct(data, 'p2');
     expect(data).toEqual(sample());
     expect(() => addRecord(data, record({ productId: 'p2' }))).toThrow();
+  });
+});
+
+describe('底値と1回あたり', () => {
+  test('底値は特売や過去の記録も含めた最安', () => {
+    const sale = record({ price: 100, date: '2020-01-01', sale: true });
+    expect(lowestRecord([record({ price: 300 }), sale, record({ price: 200 })])).toBe(sale);
+    expect(lowestRecord([])).toBeUndefined();
+  });
+  test('1回あたりはセット数も含めて計算する', () => {
+    expect(pricePerUse({ price: 600, amount: 1000, count: 2 }, 20)).toBeCloseTo(6);
+  });
+});
+
+describe('商品の並び替えと安い順', () => {
+  const data: Data = emptyData();
+  data.categories.push({ id: 'c', name: '', unit: 'g' }, { id: 'c2', name: '', unit: 'g' });
+  const add = (id: string, unit: Unit, usage: number | null, price: number | null, amount = 1000, categoryId = 'c') => {
+    data.products.push({ id, categoryId, name: id, unit, usage });
+    if (price) data.records.push(record({ productId: id, price, amount }));
+  };
+  add('粉', 'g', 30, 500); add('他', 'g', 1, 1, 1000, 'c2'); add('液', 'mL', 10, 400); add('球', '個', 1, 600, 30); add('粉安', 'g', null, 300); add('無', 'g', 10, null);
+  const ids = (list: { id: string }[]) => list.map(p => p.id);
+  test('手動の並び替えは、ほかのカテゴリの商品を動かさない', () => {
+    expect(ids(sortProducts(data, 'c', ['無', '球', '他', '粉', '液', '粉安']).products)).toEqual(['無', '他', '球', '粉', '液', '粉安']);
+  });
+  test('単価順は単位ごとに分け、記録のない商品は最後', () => {
+    const { groups, rest } = rankProducts(data, 'c', 'unit');
+    expect(groups.map(g => [g.unit, ids(g.products)])).toEqual([['g', ['粉安', '粉']], ['mL', ['液']], ['個', ['球']]]);
+    expect(ids(rest)).toEqual(['無']);
+  });
+  test('1回あたりは単位が違っても一緒に比べ、使用量のない商品は最後', () => {
+    const { groups, rest } = rankProducts(data, 'c', 'use');
+    expect(groups.map(g => ids(g.products))).toEqual([['液', '粉', '球']]);
+    expect(ids(rest)).toEqual(['粉安', '無']);
   });
 });

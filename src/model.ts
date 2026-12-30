@@ -169,3 +169,34 @@ export function splitRecords(records: PriceRecord[]): { current: PriceRecord[]; 
 
 /** 過去に入力した店の名前（最近入力した順）。 */
 export const shopNames = (data: Data): string[] => [...new Set(data.records.toSorted((a, b) => b.createdAt - a.createdAt).map(r => r.shop).filter(Boolean))];
+
+/** 底値：特売や過去も含めた、これまでで一番安い記録。 */
+export const lowestRecord = (records: PriceRecord[]): PriceRecord | undefined => records.toSorted(cheaperFirst)[0];
+/** 1回の使用量あたりの値段 */
+export const pricePerUse = (r: Priced, usage: number) => r.price / total(r) * usage;
+
+/** カテゴリの中の商品を並び替える（ほかのカテゴリの商品は動かさない）。 */
+export function sortProducts(data: Data, categoryId: string, ids: string[]): Data {
+  const own = new Set(data.products.filter(p => p.categoryId === categoryId).map(p => p.id));
+  return { ...data, products: sortByIds(data.products, ids.filter(id => own.has(id))) };
+}
+
+export type RankBy = 'unit' | 'use';
+export interface RankGroup { unit: Unit | null; products: Product[] }
+/**
+ * カテゴリの中の商品を、今の最安の値段で安い順に並べる。
+ * unit：単価で比べる。単位が違う商品は分ける。use：1回あたりで、単位が違う商品も一緒に比べる。
+ * 比べられない商品（記録や使用量がない）は、最後に手動の順番のまま置く。
+ */
+export function rankProducts(data: Data, categoryId: string, by: RankBy): { groups: RankGroup[]; rest: Product[] } {
+  const rows = data.products.filter(p => p.categoryId === categoryId).map(product => {
+    const best = splitRecords(data.records.filter(r => r.productId === product.id)).current[0];
+    const value = !best ? null : by === 'unit' ? unitPrice(best, product.unit) : product.usage && pricePerUse(best, product.usage);
+    return { product, value };
+  });
+  const ranked = rows.filter((row): row is { product: Product; value: number } => row.value !== null).sort((a, b) => a.value - b.value);
+  const groups = by === 'use'
+    ? [{ unit: null, products: ranked.map(row => row.product) }]
+    : units.map(unit => ({ unit, products: ranked.filter(row => row.product.unit === unit).map(row => row.product) }));
+  return { groups: groups.filter(group => group.products.length > 0), rest: rows.filter(row => row.value === null).map(row => row.product) };
+}

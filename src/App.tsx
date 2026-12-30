@@ -3,8 +3,8 @@ import { downloadBackup, parseBackup } from './backup';
 import { updateHistory } from './history';
 import {
   addCategory, addProduct, addRecord, changeCategory, changeProduct, changeRecord, deleteCategory, deleteProduct, deleteRecord, emptyData, inputUnits, isDate, newId,
-  parseNumber, perAmount, shopNames, sortCategories, splitRecords, toBaseAmount, toTaxIncluded, unitPrice, units, unnamed,
-  type Category, type Data, type InputUnit, type PriceRecord, type Product, type Tax, type Unit,
+  lowestRecord, parseNumber, perAmount, pricePerUse, rankProducts, shopNames, sortCategories, sortProducts, splitRecords, toBaseAmount, toTaxIncluded, unitPrice, units, unnamed,
+  type Category, type Data, type InputUnit, type PriceRecord, type Product, type RankBy, type Tax, type Unit,
 } from './model';
 import { loadData, replaceData, updateData } from './storage';
 import { appVersion, takeUpdatedNotice, updateApp } from './update';
@@ -12,7 +12,8 @@ import { appVersion, takeUpdatedNotice, updateApp } from './update';
 /* ---------- 画面の移動 ---------- */
 type Route =
   | { name: 'home' | 'sortCategories' | 'settings' | 'history' }
-  | { name: 'category' | 'product' | 'record'; id: string }
+  | { name: 'category'; id: string; by?: RankBy }
+  | { name: 'sortProducts' | 'product' | 'record'; id: string }
   | { name: 'newProduct'; categoryId: string }
   | { name: 'newRecord'; productId: string };
 
@@ -109,7 +110,8 @@ function Screen({ route, canEdit }: { route: Route; canEdit: boolean }) {
     case 'sortCategories': return <SortCategories />;
     case 'settings': return <Settings canEdit={canEdit} />;
     case 'history': return <History />;
-    case 'category': return <CategoryScreen id={route.id} />;
+    case 'category': return <CategoryScreen id={route.id} by={route.by} />;
+    case 'sortProducts': return <SortProducts id={route.id} />;
     case 'product': return <ProductScreen id={route.id} />;
     case 'record': return <EditRecord id={route.id} />;
     case 'newProduct': return <NewProduct categoryId={route.categoryId} />;
@@ -127,7 +129,7 @@ function Header({ title, children }: { title: string; children?: ReactNode }) {
 }
 function Gear({ onClick }: { onClick: () => void }) {
   return <button className="icon-button" aria-label="設定" onClick={onClick}>
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /><circle cx="12" cy="12" r="6.6" /></svg>
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.4" strokeWidth="3.4" /><path strokeWidth="4" strokeLinecap="butt" d="M12 1.6v4M12 18.4v4M1.6 12h4M18.4 12h4M4.65 4.65l2.8 2.8M16.55 16.55l2.8 2.8M4.65 19.35l2.8-2.8M16.55 7.45l2.8-2.8" /></svg>
   </button>;
 }
 function EditButton({ label, onClick }: { label: string; onClick: () => void }) {
@@ -274,17 +276,33 @@ function Missing() {
   return <><Header title="" /><main><p className="empty">削除されています。</p><button className="button wide" onClick={() => go({ name: 'home' })}>ホームへ</button></main></>;
 }
 
-function CategoryScreen({ id }: { id: string }) {
-  const { data, go } = useApp();
+function CategoryScreen({ id, by }: { id: string; by?: RankBy }) {
+  const { data, go, replace } = useApp();
   const [editing, setEditing] = useState(false);
   const category = data.categories.find(c => c.id === id);
   if (!category) return <Missing />;
   const products = data.products.filter(p => p.categoryId === id);
+  const ranking = by && rankProducts(data, id, by);
+  const show = (next?: RankBy) => replace({ name: 'category', id, by: next });
+  const list = (items: Product[]) => <ul className="list">{items.map(product => <li key={product.id}><ProductCard product={product} by={by} /></li>)}</ul>;
   return <><Header title={categoryName(category)}><EditButton label="カテゴリの変更" onClick={() => setEditing(true)} /></Header><main>
     {products.length === 0 && <p className="empty">商品はまだありません。</p>}
-    <ul className="list">{products.map(product => <li key={product.id}><ProductCard product={product} /></li>)}</ul>
+    {products.length > 1 && <button className="button wide toggle" aria-pressed={!!by} onClick={() => show(by ? undefined : 'unit')}>{by ? '元の順番に戻す' : '安い順で見る'}</button>}
+    {by && products.some(p => p.usage) && <Choices label="比べ方" options={[['unit', '単価'], ['use', '1回あたり']]} value={by} onChange={show} />}
+    {!ranking && list(products)}
+    {ranking?.groups.map(group => <section key={group.unit ?? 'use'}>
+      <h2 className="section">{group.unit ? `${perText(group.unit)}あたりの安い順` : '1回あたりの安い順'}</h2>{list(group.products)}</section>)}
+    {ranking && ranking.rest.length > 0 && <section><h2 className="section">{by === 'use' ? '1回の使用量か値段が未入力' : '値段が未入力'}</h2>{list(ranking.rest)}</section>}
+    {!by && products.length > 1 && <button className="button wide" onClick={() => go({ name: 'sortProducts', id })}>並び替え</button>}
     {editing && <CategoryDialog category={category} onClose={() => setEditing(false)} />}
   </main><div className="bar"><button className="button primary" onClick={() => go({ name: 'newProduct', categoryId: id })}>商品を追加</button></div></>;
+}
+function SortProducts({ id }: { id: string }) {
+  const { data, save } = useApp();
+  return <><Header title="商品の並び替え" /><main>
+    <p className="sub hint">右のつまみを上下に動かしてください。</p>
+    <SortableList items={data.products.filter(p => p.categoryId === id).map(p => ({ id: p.id, label: p.name }))} onSort={ids => save(d => sortProducts(d, id, ids))} />
+  </main><div className="bar"><button className="button primary" onClick={back}>完了</button></div></>;
 }
 
 /* ---------- 商品 ---------- */
@@ -302,20 +320,26 @@ function UnitPrice({ record, unit }: { record: Pick<PriceRecord, 'price' | 'amou
   return <span className="unit-price"><b>{formatUnitPrice(unitPrice(record, unit))}</b><small>円 / {perText(unit)}</small></span>;
 }
 
-function ProductCard({ product }: { product: Product }) {
+function PerUse({ record, usage }: { record: Pick<PriceRecord, 'price' | 'amount' | 'count'>; usage: number }) {
+  return <span className="unit-price"><b>{formatUnitPrice(pricePerUse(record, usage))}</b><small>円 / 1回</small></span>;
+}
+
+function ProductCard({ product, by }: { product: Product; by?: RankBy }) {
   const { data, go } = useApp();
   const best = splitRecords(data.records.filter(r => r.productId === product.id)).current[0];
+  const { unit, usage } = product, useFirst = by === 'use' && usage;
   return <button className="card product" onClick={() => go({ name: 'product', id: product.id })}>
     <span className="row-name">{product.name}</span>
     {best ? <span className="product-best">
-      <UnitPrice record={best} unit={product.unit} />
+      {useFirst ? <PerUse record={best} usage={usage} /> : <UnitPrice record={best} unit={unit} />}
       <span className="sub">{best.sale && <SaleMark />}{best.shop || '店の記入なし'}</span>
+      {usage && <span className="sub other-price">{useFirst ? `${formatUnitPrice(unitPrice(best, unit))}円 / ${perText(unit)}` : `${formatUnitPrice(pricePerUse(best, usage))}円 / 1回`}</span>}
     </span> : <span className="sub">記録なし</span>}
   </button>;
 }
 const SaleMark = () => <span className="sale">特売</span>;
 
-function RecordCard({ record, unit, cheapest }: { record: PriceRecord; unit: Unit; cheapest?: boolean }) {
+function RecordCard({ record, product: { unit, usage }, cheapest, lowest }: { record: PriceRecord; product: Product; cheapest?: boolean; lowest?: PriceRecord }) {
   const { go } = useApp();
   return <button className={`card record${cheapest ? ' cheapest' : ''}`} onClick={() => go({ name: 'record', id: record.id })}>
     <span className="record-top">
@@ -324,6 +348,8 @@ function RecordCard({ record, unit, cheapest }: { record: PriceRecord; unit: Uni
     </span>
     <span className="record-shop">{record.shop || '店の記入なし'}{record.kind && `・${record.kind}`}{record.sale && <SaleMark />}</span>
     <span className="record-detail"><span>{yen(record.price)}・{amountText(record, unit)}</span><span className="sub">{dateText(record.date)}</span></span>
+    {usage && <span>1回あたり {formatUnitPrice(pricePerUse(record, usage))}円</span>}
+    {lowest && <span className="lowest">{lowest.id === record.id ? '今が底値です' : <>底値 <b>{formatUnitPrice(unitPrice(lowest, unit))}円</b> / {perText(unit)}（{dateText(lowest.date)}・{lowest.shop || '店の記入なし'}{lowest.sale && '・特売'}）</>}</span>}
   </button>;
 }
 
@@ -332,13 +358,14 @@ function ProductScreen({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const product = data.products.find(p => p.id === id);
   if (!product) return <Missing />;
-  const { current, past } = splitRecords(data.records.filter(r => r.productId === id));
+  const records = data.records.filter(r => r.productId === id);
+  const { current, past } = splitRecords(records);
   return <><Header title={product.name}><EditButton label="商品の変更" onClick={() => setEditing(true)} /></Header><main>
     {current.length === 0 && <p className="empty">値段の記録はまだありません。</p>}
     {current.length > 0 && <section aria-label="今の値段"><h2 className="section">今の値段（安い順・税込）</h2>
-      <ul className="list">{current.map((record, i) => <li key={record.id}><RecordCard record={record} unit={product.unit} cheapest={i === 0} /></li>)}</ul></section>}
+      <ul className="list">{current.map((record, i) => <li key={record.id}><RecordCard record={record} product={product} cheapest={i === 0} lowest={i === 0 && records.length > 1 ? lowestRecord(records) : undefined} /></li>)}</ul></section>}
     {past.length > 0 && <section aria-label="特売・過去の記録"><h2 className="section">特売・過去の記録（新しい順）</h2>
-      <ul className="list">{past.map(record => <li key={record.id}><RecordCard record={record} unit={product.unit} /></li>)}</ul></section>}
+      <ul className="list">{past.map(record => <li key={record.id}><RecordCard record={record} product={product} /></li>)}</ul></section>}
     {editing && <ProductDialog product={product} onClose={() => setEditing(false)} />}
   </main><div className="bar"><button className="button primary" onClick={() => go({ name: 'newRecord', productId: id })}>値段を記録</button></div></>;
 }
@@ -347,12 +374,15 @@ function ProductDialog({ product, onClose }: { product: Product; onClose: () => 
   const { data, save, ask } = useApp();
   const [name, setName] = useState(product.name);
   const [unit, setUnit] = useState(product.unit);
+  const [usage, setUsage] = useState(String(product.usage ?? ''));
   const [error, setError] = useState('');
+  const usageValue = parseUsage(usage);
   const records = data.records.filter(r => r.productId === product.id).length;
   const submit = async (event: FormEvent, close: () => void) => {
     event.preventDefault();
     if (!name.trim()) return setError('商品名を入れてください');
-    if (await save(d => changeProduct(d, product.id, { name: name.trim(), unit, usage: product.usage }))) close();
+    if (usageValue === undefined) return;
+    if (await save(d => changeProduct(d, product.id, { name: name.trim(), unit, usage: usageValue }))) close();
   };
   const remove = async () => { if (await save(d => deleteProduct(d, product.id))) back(); };
   const askRemove = () => (records
@@ -361,6 +391,7 @@ function ProductDialog({ product, onClose }: { product: Product; onClose: () => 
   return <Dialog title="商品の変更" onClose={onClose}>{close => <form noValidate onSubmit={e => void submit(e, close)}>
     <TextField label="商品名" value={name} onChange={setName} error={error} />
     <Choices label={records ? '単位（記録があるため変更できません）' : '単位'} options={unitOptions} value={unit} onChange={setUnit} disabled={records > 0} />
+    <UsageField value={usage} onChange={setUsage} unit={unit} />
     <div className="dialog-buttons">
       <button type="button" className="button" onClick={close}>やめる</button>
       <button className="button primary">保存</button>
@@ -386,6 +417,15 @@ function SuggestField({ label, value, onChange, options, placeholder }: { label:
       <button type="button" key={option} aria-pressed={value === option} onClick={() => onChange(value === option ? '' : option)}>{option}</button>)}</div>}
   </div>;
 }
+/** 空欄は null（使用量なし）。数でなければ undefined */
+function parseUsage(text: string): number | null | undefined {
+  if (!text.trim()) return null;
+  const value = parseNumber(text);
+  return (value && toBaseAmount(value, 'g')) || undefined;
+}
+function UsageField({ value, onChange, unit }: { value: string; onChange: (value: string) => void; unit: Unit }) {
+  return <TextField label="1回の使用量（任意）" value={value} onChange={onChange} mode="decimal" suffix={unit} error={parseUsage(value) === undefined ? '0より大きい数か、空欄にしてください' : ''} />;
+}
 const taxOptions = [['in', '税込'], ['ex10', '税抜10%'], ['ex8', '税抜8%']] as const;
 
 /** category：新しい商品と最初の記録。product：記録を追加。record：記録の変更 */
@@ -401,6 +441,7 @@ function RecordForm({ category, product, record }: { category?: Category; produc
   const [kind, setKind] = useState(record?.kind ?? '');
   const [date, setDate] = useState(record?.date ?? today);
   const [sale, setSale] = useState(record?.sale ?? false);
+  const [usage, setUsage] = useState('');
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -409,6 +450,7 @@ function RecordForm({ category, product, record }: { category?: Category; produc
   const priceValue = whole(price), countValue = whole(count), amountInput = parseNumber(amount);
   const amountValue = amountInput && toBaseAmount(amountInput, unit);
   const base = inputUnits[unit].base;
+  const usageValue = parseUsage(usage);
   const entered = priceValue && countValue && amountValue ? { price: toTaxIncluded(priceValue, tax), amount: amountValue, count: countValue } : null;
   const errors = {
     name: category && !name.trim() ? '商品名を入れてください' : '',
@@ -416,6 +458,7 @@ function RecordForm({ category, product, record }: { category?: Category; produc
     amount: amountValue ? '' : '量を0より大きい数で入れてください',
     count: countValue ? '' : 'セット数を1以上の整数で入れてください',
     date: isDate(date) ? '' : '日付を入れてください',
+    usage: usageValue === undefined ? '使用量' : '',
   };
   const shownErrors: Partial<typeof errors> = tried ? errors : {};
   const options = (Object.keys(inputUnits) as InputUnit[]).filter(u => !product || inputUnits[u].base === product.unit).map(u => [u, u] as const);
@@ -433,7 +476,7 @@ function RecordForm({ category, product, record }: { category?: Category; produc
     const value: PriceRecord = { id: record?.id ?? newId(), productId, shop: shop.trim(), kind: kind.trim(), ...entered, inputPrice: priceValue, tax, date, sale, createdAt: record?.createdAt ?? Date.now() };
     const ok = await save(d => (record ? changeRecord(d, value)
       : product ? addRecord(d, value)
-      : addProduct(d, { id: productId, categoryId: category!.id, name: name.trim(), unit: base, usage: null }, value)));
+      : addProduct(d, { id: productId, categoryId: category!.id, name: name.trim(), unit: base, usage: usageValue! }, value)));
     if (!ok) return setBusy(false);
     if (category) replace({ name: 'product', id: productId }); else back();
   };
@@ -456,6 +499,7 @@ function RecordForm({ category, product, record }: { category?: Category; produc
     <SuggestField label="種類" value={kind} onChange={setKind} options={['本体', '詰め替え', '特大']} />
     <label className="field"><span className="label">日付</span><input type="date" value={date} onChange={e => setDate(e.target.value)} aria-invalid={!!shownErrors.date} />
       {shownErrors.date && <span className="field-error">{shownErrors.date}</span>}</label>
+    {category && <UsageField value={usage} onChange={setUsage} unit={base} />}
     <label className="check"><input type="checkbox" checked={sale} onChange={e => setSale(e.target.checked)} />特売の値段</label>
     {record && <button type="button" className="button wide danger-text" onClick={askRemove}>この記録を削除</button>}
   </main><div className="bar"><div className="bar-row">

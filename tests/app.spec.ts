@@ -37,7 +37,7 @@ async function addCategory(page: Page, name: string) {
 }
 /** 指でつまみを動かす。 */
 async function dragHandle(page: Page, name: string, toName: string) {
-  const center = async (n: string) => { const b = (await page.getByRole('button', { name: `${n}を動かす` }).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  const center = async (n: string) => { const b = (await page.getByRole('button', { name: `${n}を動かす`, exact: true }).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
   const from = await center(name), to = await center(toName), cdp = await page.context().newCDPSession(page);
   const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: from.x, y }] });
   const sign = Math.sign(to.y - from.y);
@@ -246,5 +246,87 @@ for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さな
   await noOverflow(page);
   await page.goBack(); await page.goBack();
   await expect(page.locator('.product')).toBeVisible();
+  await noOverflow(page);
+});
+
+async function addProduct(page: Page, name: string, r: Parameters<typeof fillRecord>[1] & { unit?: string; usage?: string }) {
+  await page.getByRole('button', { name: '商品を追加' }).click();
+  await page.getByLabel('商品名').fill(name);
+  await fillRecord(page, r);
+  if (r.unit) await page.getByRole('button', { name: r.unit, exact: true }).click();
+  if (r.usage) await page.getByLabel('1回の使用量（任意）').fill(r.usage);
+  await saveRecord(page);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+}
+
+test('商品の並び替え、安い順、1回あたり', async ({ page }) => {
+  await openCategory(page);
+  await addProduct(page, '粉末', { price: '500', amount: '1000', usage: '30' });
+  await page.goBack();
+  await addProduct(page, '液体', { price: '400', amount: '1', unit: 'L', usage: '10' });
+  await page.goBack();
+  await addProduct(page, '安い粉末', { price: '300', amount: '1000' });
+  await page.goBack();
+  await expect.poll(() => names(page)).toEqual(['粉末', '液体', '安い粉末']);
+
+  await page.getByRole('button', { name: '安い順で見る' }).click();
+  await expect.poll(() => names(page)).toEqual(['安い粉末', '粉末', '液体']);
+  await expect(page.locator('h2')).toHaveText(['100gあたりの安い順', '100mLあたりの安い順']);
+  await page.getByRole('button', { name: '1回あたり' }).click();
+  await expect.poll(() => names(page)).toEqual(['液体', '粉末', '安い粉末']);
+  await expect(page.locator('.product').first()).toContainText('4.00円 / 1回');
+  await page.locator('.product').first().click();
+  await expect(page.getByRole('heading', { name: '液体' })).toBeVisible();
+  await page.goBack();
+  await expect.poll(() => names(page)).toEqual(['液体', '粉末', '安い粉末']);
+  await page.getByRole('button', { name: '元の順番に戻す' }).click();
+  await expect.poll(() => names(page)).toEqual(['粉末', '液体', '安い粉末']);
+
+  await page.getByRole('button', { name: '並び替え' }).click();
+  await dragHandle(page, '粉末', '液体');
+  await expect(page.locator('.sort-row').first()).toContainText('液体');
+  await page.getByRole('button', { name: '完了' }).click();
+  await page.reload();
+  await expect.poll(() => names(page)).toEqual(['液体', '粉末', '安い粉末']);
+});
+
+test('底値の表示と、1回の使用量の変更', async ({ page }) => {
+  await openCategory(page);
+  await addProduct(page, '洗剤', { price: '400', amount: '1000', shop: '店A' });
+  await expect(page.locator('.lowest')).toHaveCount(0);
+  await page.getByRole('button', { name: '値段を記録' }).click();
+  await fillRecord(page, { price: '200', amount: '1000', shop: '店A' });
+  await page.getByLabel('特売の値段').check();
+  await saveRecord(page);
+  await expect(page.locator('.lowest')).toContainText('底値 20.00円 / 100g');
+  await expect(page.locator('.lowest')).toContainText('店A・特売');
+  await page.getByRole('button', { name: '商品の変更' }).click();
+  const usage = page.getByLabel('1回の使用量（任意）');
+  await usage.fill('abc');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByText('0より大きい数か、空欄にしてください')).toBeVisible();
+  await usage.fill('25');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(current(page)).toContainText('1回あたり 10.00円');
+});
+
+for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さない（安い順・底値）`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 780 });
+  await openCategory(page);
+  await addProduct(page, 'A', { price: '9999999', amount: '1', usage: '99999', shop: '長い店の名前'.repeat(8) });
+  await page.getByRole('button', { name: '値段を記録' }).click();
+  await fillRecord(page, { price: '9999998', amount: '1' });
+  await saveRecord(page);
+  await expect(page.locator('.lowest')).toBeVisible();
+  await noOverflow(page);
+  await page.goBack();
+  await addProduct(page, 'B', { price: '1', amount: '99999' });
+  await page.goBack();
+  await noOverflow(page);
+  await page.getByRole('button', { name: '安い順で見る' }).click();
+  await page.getByRole('button', { name: '1回あたり' }).click();
+  await noOverflow(page);
+  await page.getByRole('button', { name: '元の順番に戻す' }).click();
+  await page.getByRole('button', { name: '並び替え' }).click();
   await noOverflow(page);
 });

@@ -27,6 +27,7 @@ $env:GH_NO_UPDATE_NOTIFIER = '1'
 $env:GH_TELEMETRY = 'false'
 
 # Git と GitHub CLI は、標準の場所にあるログイン情報を使う（XDG_CONFIG_HOME は変えない）。
+Remove-Item Env:XDG_CONFIG_HOME -ErrorAction SilentlyContinue
 if ($Task -eq 'git') { & "$env:ProgramFiles\Git\cmd\git.exe" -C $projectRoot @Rest; exit $LASTEXITCODE }
 if ($Task -eq 'gh') { & "$env:ProgramFiles\GitHub CLI\gh.exe" @Rest; exit $LASTEXITCODE }
 

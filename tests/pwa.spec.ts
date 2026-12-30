@@ -22,7 +22,7 @@ async function open(page: Page) {
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
 }
 async function pressUpdate(page: Page) {
-  await page.getByRole('button', { name: '設定' }).click();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
   await page.getByRole('button', { name: '最新版に更新' }).click();
 }
 /** 公開場所に新しい版があることにする。broken のファイルは取得に失敗、mixed なら本体だけ古いまま。 */

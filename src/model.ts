@@ -69,3 +69,34 @@ export function parseData(value: unknown): Data {
   if (records.some(r => !productIds.has(r.productId))) fail('記録の商品');
   return { format: 1, categories, products, records };
 }
+
+/* ---------- カテゴリ ---------- */
+export const unnamed = '名称未設定';
+export const newId = () => crypto.randomUUID();
+const missing = (): never => { throw new Error('対象が見つかりません。すでに削除されている可能性があります。'); };
+
+/** items のうち ids に含まれるものだけを、ids の順に入れ替える（ほかのものの位置は変えない）。 */
+function sortByIds<T extends { id: string }>(items: T[], ids: string[]): T[] {
+  const byId = new Map(items.map(item => [item.id, item]));
+  const sorted = ids.flatMap(id => byId.get(id) ?? []);
+  const targets = new Set(sorted);
+  let next = 0;
+  return items.map(item => (targets.has(item) ? sorted[next++] : item));
+}
+
+export const addCategory = (data: Data, category: Category): Data => ({ ...data, categories: [...data.categories, category] });
+export function changeCategory(data: Data, id: string, change: Pick<Category, 'name' | 'unit'>): Data {
+  if (!data.categories.some(c => c.id === id)) missing();
+  return { ...data, categories: data.categories.map(c => (c.id === id ? { ...c, ...change } : c)) };
+}
+/** カテゴリと、その中の商品・記録を消す。 */
+export function deleteCategory(data: Data, id: string): Data {
+  const products = new Set(data.products.filter(p => p.categoryId === id).map(p => p.id));
+  return {
+    ...data,
+    categories: data.categories.filter(c => c.id !== id),
+    products: data.products.filter(p => !products.has(p.id)),
+    records: data.records.filter(r => !products.has(r.productId)),
+  };
+}
+export const sortCategories = (data: Data, ids: string[]): Data => ({ ...data, categories: sortByIds(data.categories, ids) });

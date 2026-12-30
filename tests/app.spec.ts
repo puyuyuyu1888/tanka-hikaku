@@ -17,7 +17,7 @@ for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さな
   await page.goto('./');
   await expect(page.getByText('カテゴリはまだありません')).toBeVisible();
   await noOverflow(page);
-  await page.getByRole('button', { name: '設定' }).click();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
   await noOverflow(page);
   await page.getByRole('button', { name: '更新履歴' }).click();
   await expect(page.getByText('「単価比較」アプリを作りました。')).toBeVisible();
@@ -26,4 +26,83 @@ for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さな
   await expect(page.getByRole('heading', { name: '設定' })).toBeVisible();
   await page.getByRole('button', { name: '戻る' }).click();
   await expect(page.getByRole('heading', { name: '単価比較' })).toBeVisible();
+});
+
+async function addCategory(page: Page, name: string) {
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button', { name: 'カテゴリを追加' }).click();
+  await page.getByLabel('カテゴリ名').fill(name);
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '単価比較' })).toBeVisible();
+}
+/** 指でつまみを動かす。 */
+async function dragHandle(page: Page, name: string, toName: string) {
+  const center = async (n: string) => { const b = (await page.getByRole('button', { name: `${n}を動かす` }).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+  const from = await center(name), to = await center(toName), cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: from.x, y }] });
+  const sign = Math.sign(to.y - from.y);
+  await touch('touchStart', from.y);
+  for (let i = 1; i <= 8; i++) await touch('touchMove', from.y + (to.y - from.y + sign * 12) * i / 8);
+  await page.waitForTimeout(150);
+  await touch('touchEnd');
+}
+const names = (page: Page) => page.locator('.row-name').allTextContents();
+
+test('カテゴリの追加・並び替え・変更・削除が保存される', async ({ page }) => {
+  await page.goto('./');
+  await addCategory(page, '衣類洗剤');
+  await addCategory(page, '');
+  await addCategory(page, 'シャンプー');
+  expect(await names(page)).toEqual(['衣類洗剤', '名称未設定', 'シャンプー']);
+
+  await page.getByRole('button', { name: '並び替え' }).click();
+  await dragHandle(page, 'シャンプー', '衣類洗剤');
+  await expect(page.locator('.sort-row').first()).toContainText('シャンプー');
+  await dragHandle(page, 'シャンプー', '衣類洗剤');
+  await expect(page.locator('.sort-row').first()).toContainText('衣類洗剤');
+  await page.getByRole('button', { name: '名称未設定を動かす' }).press('ArrowUp');
+  await expect(page.locator('.sort-row').nth(1)).toContainText('名称未設定');
+  await page.getByRole('button', { name: '完了' }).click();
+  await page.reload();
+  await expect.poll(() => names(page)).toEqual(['衣類洗剤', '名称未設定', 'シャンプー']);
+
+  await page.getByRole('button', { name: '名称未設定' }).click();
+  await page.getByRole('button', { name: 'カテゴリの変更' }).click();
+  await page.getByLabel('カテゴリ名').fill('トイレットペーパー');
+  await page.getByRole('button', { name: 'm', exact: true }).click();
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByRole('heading', { name: 'トイレットペーパー' })).toBeVisible();
+  await page.getByRole('button', { name: 'カテゴリの変更' }).click();
+  await expect(page.getByRole('button', { name: 'm', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'カテゴリを削除' }).click();
+  await expect.poll(() => names(page)).toEqual(['衣類洗剤', 'シャンプー']);
+  await page.reload();
+  await expect.poll(() => names(page)).toEqual(['衣類洗剤', 'シャンプー']);
+});
+
+test('保存に失敗したら知らせ、入力は残る', async ({ page }) => {
+  await page.goto('./');
+  await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new DOMException('空きがありません', 'QuotaExceededError'); }; });
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await page.getByRole('button', { name: 'カテゴリを追加' }).click();
+  await page.getByLabel('カテゴリ名').fill('洗剤');
+  await page.getByRole('button', { name: '追加', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '保存できませんでした' })).toBeVisible();
+  await page.getByRole('button', { name: '閉じる' }).click();
+  await expect(page.getByLabel('カテゴリ名')).toHaveValue('洗剤');
+});
+
+for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さない（カテゴリ）`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 780 });
+  await page.goto('./');
+  await addCategory(page, 'とても長い名前のカテゴリです'.repeat(3));
+  await addCategory(page, 'W'.repeat(50));
+  await noOverflow(page);
+  await page.getByRole('button', { name: '並び替え' }).click();
+  await noOverflow(page);
+  await page.goBack();
+  await page.getByRole('button', { name: /^W+/ }).click();
+  await page.getByRole('button', { name: 'カテゴリの変更' }).click();
+  await noOverflow(page);
+  expect(await page.locator('dialog').evaluate(d => d.scrollWidth - d.clientWidth)).toBe(0);
 });

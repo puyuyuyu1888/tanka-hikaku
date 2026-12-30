@@ -100,3 +100,72 @@ export function deleteCategory(data: Data, id: string): Data {
   };
 }
 export const sortCategories = (data: Data, ids: string[]): Data => ({ ...data, categories: sortByIds(data.categories, ids) });
+
+/* ---------- 商品と記録 ---------- */
+export function addProduct(data: Data, product: Product, record: PriceRecord): Data {
+  if (!data.categories.some(c => c.id === product.categoryId)) missing();
+  return { ...data, products: [...data.products, product], records: [...data.records, record] };
+}
+/** 単位は、記録がない商品だけ変えられる。 */
+export function changeProduct(data: Data, id: string, change: Pick<Product, 'name' | 'unit' | 'usage'>): Data {
+  const product = data.products.find(p => p.id === id) ?? missing();
+  if (product.unit !== change.unit && data.records.some(r => r.productId === id)) throw new Error('記録がある商品の単位は変更できません。');
+  return { ...data, products: data.products.map(p => (p.id === id ? { ...p, ...change } : p)) };
+}
+export const deleteProduct = (data: Data, id: string): Data => ({ ...data, products: data.products.filter(p => p.id !== id), records: data.records.filter(r => r.productId !== id) });
+export function addRecord(data: Data, record: PriceRecord): Data {
+  if (!data.products.some(p => p.id === record.productId)) missing();
+  return { ...data, records: [...data.records, record] };
+}
+export function changeRecord(data: Data, record: PriceRecord): Data {
+  if (!data.records.some(r => r.id === record.id)) missing();
+  return { ...data, records: data.records.map(r => (r.id === record.id ? record : r)) };
+}
+export const deleteRecord = (data: Data, id: string): Data => ({ ...data, records: data.records.filter(r => r.id !== id) });
+
+/** 入力に使える単位。base は保存する単位、times はそれに直すときの倍率。 */
+export const inputUnits = {
+  g: { base: 'g', times: 1 }, kg: { base: 'g', times: 1000 }, mL: { base: 'mL', times: 1 }, L: { base: 'mL', times: 1000 },
+  個: { base: '個', times: 1 }, 枚: { base: '枚', times: 1 }, m: { base: 'm', times: 1 },
+} as const satisfies Record<string, { base: Unit; times: number }>;
+export type InputUnit = keyof typeof inputUnits;
+/** 入力した文字を数にする。全角の数字や「,」も受け付ける。0以下や数でないものは null */
+export function parseNumber(text: string): number | null {
+  const plain = text.normalize('NFKC').replaceAll(',', '').trim();
+  const value = /^(\d+\.?\d*|\.\d+)$/.test(plain) ? Number(plain) : 0;
+  return value > 0 && value < 1e8 ? value : null;
+}
+/** 小数の誤差を消して、保存する単位に直す（0.001 まで）。 */
+export function toBaseAmount(value: number, unit: InputUnit): number | null {
+  return Math.round(value * inputUnits[unit].times * 1000) / 1000 || null;
+}
+
+/* ---------- 単価と並び順 ---------- */
+/** 単価を表示するときの量（100g あたり、1個 あたりなど） */
+export const perAmount: Record<Unit, number> = { g: 100, mL: 100, 個: 1, 枚: 1, m: 1 };
+type Priced = Pick<PriceRecord, 'price' | 'amount' | 'count'>;
+const total = (r: Priced) => r.amount * r.count;
+export const unitPrice = (r: Priced, unit: Unit) => r.price / total(r) * perAmount[unit];
+
+const newerFirst = (a: PriceRecord, b: PriceRecord) => (a.date === b.date ? b.createdAt - a.createdAt : a.date < b.date ? 1 : -1);
+/** 単価の安い順。同じなら新しい順。 */
+export const cheaperFirst = (a: PriceRecord, b: PriceRecord) => a.price * total(b) - b.price * total(a) || newerFirst(a, b);
+
+/**
+ * 1つの商品の記録を、比べる値段（current：単価の安い順）と、それ以外（past：新しい順）に分ける。
+ * 店・種類・量・セット数の組み合わせごとに、特売以外の最新を比べる。特売しかなければ最新の特売を使う。
+ * 店が空欄の記録は、別の店かもしれないので1件ずつ別に扱う。
+ */
+export function splitRecords(records: PriceRecord[]): { current: PriceRecord[]; past: PriceRecord[] } {
+  const groups = new Map<string, PriceRecord>();
+  for (const record of records.toSorted(newerFirst)) {
+    const key = JSON.stringify(record.shop ? [record.shop, record.kind, record.amount, record.count] : [record.id]);
+    const chosen = groups.get(key);
+    if (!chosen || (chosen.sale && !record.sale)) groups.set(key, record);
+  }
+  const chosen = new Set(groups.values());
+  return { current: [...chosen].sort(cheaperFirst), past: records.filter(r => !chosen.has(r)).sort(newerFirst) };
+}
+
+/** 過去に入力した店の名前（最近入力した順）。 */
+export const shopNames = (data: Data): string[] => [...new Set(data.records.toSorted((a, b) => b.createdAt - a.createdAt).map(r => r.shop).filter(Boolean))];

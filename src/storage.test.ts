@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { expect, test } from 'vitest';
 import { emptyData } from './model';
-import { loadData, updateData } from './storage';
+import { loadData, replaceData, updateData } from './storage';
 
 const add = (name: string) => updateData(d => ({ ...d, categories: [...d.categories, { id: name, name, unit: 'g' }] }));
 
@@ -23,4 +23,12 @@ test('保存に失敗したら例外になり、元のデータが残る', async
   await expect(updateData(() => { throw new Error('失敗'); })).rejects.toThrow('失敗');
   await expect(updateData(d => ({ ...d, bad: () => 0 }) as never)).rejects.toThrow();
   expect(await loadData()).toEqual(before);
+});
+
+test('中身が壊れていたら読み込みは例外になり、上書きしない。バックアップからは入れ替えられる', async () => {
+  await replaceData({ broken: true } as never);
+  await expect(loadData()).rejects.toThrow();
+  await expect(add('C')).rejects.toThrow();
+  await replaceData(emptyData());
+  expect(await loadData()).toEqual(emptyData());
 });

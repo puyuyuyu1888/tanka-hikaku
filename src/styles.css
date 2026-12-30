@@ -65,3 +65,37 @@ input:focus { border-color: var(--main); outline: none; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choices button { flex: 1 0 auto; min-width: 52px; min-height: 52px; padding: 4px 12px; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
 .choices button[aria-pressed=true] { border-color: var(--main); background: var(--main); color: #fff; font-weight: 700; }
+
+.menu-button small { display: block; font-weight: 400; color: var(--sub); }
+.product { display: grid; gap: 6px; padding: 14px 18px; }
+.product-best { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.unit-price b { font-size: 1.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.unit-price small { font-size: .9rem; margin-left: 2px; }
+.section { margin: 0 0 10px; font-size: 1rem; }
+section + section { margin-top: 32px; }
+.record { display: grid; gap: 2px; padding: 12px 18px; }
+.record-top, .record-detail { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
+.record-shop { font-weight: 700; }
+.cheapest { background: var(--tag); border: 2px solid var(--ink); }
+.cheapest .unit-price b { font-size: 2.3rem; }
+.cheapest .sub { color: var(--ink); }
+.badge { padding: 2px 14px; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 700; }
+.sale { display: inline-block; margin: 0 6px; padding: 0 8px; border: 1.5px solid var(--danger); border-radius: 6px; background: #fff; color: var(--danger); font-size: .85rem; font-weight: 700; }
+
+.input-row { display: flex; align-items: center; gap: 8px; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row > span { flex: none; font-weight: 600; }
+input.number { font-size: 1.5rem; font-weight: 700; text-align: right; }
+input[aria-invalid=true] { border-color: var(--danger); }
+.field-error { display: block; margin-top: 4px; color: var(--danger); font-size: .9rem; }
+.amount-row { display: grid; grid-template-columns: 1fr auto minmax(84px, 32%); gap: 8px; }
+.times { padding-top: 46px; font-weight: 700; }
+.suggest { margin-bottom: 18px; }
+.suggest .field { margin-bottom: 8px; }
+.choices.small button { flex: none; max-width: 100%; }
+.check { display: flex; align-items: center; gap: 14px; min-height: 56px; font-weight: 600; }
+.check input { width: 30px; height: 30px; accent-color: var(--main); }
+.bar-row { display: flex; align-items: center; gap: 12px; max-width: 608px; margin: 0 auto; }
+.bar-row output { flex: 1; min-width: 0; line-height: 1.3; }
+.bar-row output .sub { display: block; }
+.bar-row .button { flex: none; width: 40%; }

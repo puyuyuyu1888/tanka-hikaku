@@ -47,3 +47,14 @@ export async function updateData(change: (data: Data) => Data): Promise<Data> {
     transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('保存できませんでした。'));
   });
 }
+
+/** 今の中身を読まずに、丸ごと入れ替える（バックアップの読み込み用。今の中身が壊れていても使える）。 */
+export async function replaceData(data: Data): Promise<Data> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE, 'readwrite', { durability: 'strict' });
+    transaction.oncomplete = () => resolve(data);
+    transaction.onabort = () => reject(transaction.error ?? new Error('保存できませんでした。'));
+    transaction.objectStore(STORE).put(data, KEY);
+  });
+}

@@ -106,3 +106,145 @@ for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さな
   await noOverflow(page);
   expect(await page.locator('dialog').evaluate(d => d.scrollWidth - d.clientWidth)).toBe(0);
 });
+
+async function openCategory(page: Page, name = '衣類洗剤') {
+  await page.goto('./');
+  await addCategory(page, name);
+  await page.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+}
+async function fillRecord(page: Page, r: { price: string; amount: string; count?: string; shop?: string }) {
+  await page.getByLabel('値段（セット全体）').fill(r.price);
+  await page.getByLabel('量', { exact: true }).fill(r.amount);
+  if (r.count) await page.getByLabel('セット数').fill(r.count);
+  if (r.shop) await page.getByLabel('店', { exact: true }).fill(r.shop);
+}
+const saveRecord = (page: Page) => page.getByRole('button', { name: '保存' }).click();
+const current = (page: Page) => page.getByRole('region', { name: '今の値段' }).locator('.record');
+
+test('通信を切ったまま、商品と記録を入力し、最安が一番上に出て、残る', async ({ page, context }) => {
+  await page.goto('./');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await addCategory(page, '衣類洗剤');
+  await page.getByRole('button', { name: /^衣類洗剤/ }).click();
+  await page.getByRole('button', { name: '商品を追加' }).click();
+  await saveRecord(page);
+  await expect(page.getByText('商品名を入れてください')).toBeVisible();
+  await expect(page.getByLabel('商品名')).toBeFocused();
+  await expect(page.getByLabel('値段（セット全体）')).toHaveAttribute('inputmode', 'numeric');
+  await expect(page.getByLabel('量', { exact: true })).toHaveAttribute('inputmode', 'decimal');
+  await page.getByLabel('商品名').fill('洗剤A');
+  await fillRecord(page, { price: '298', amount: '850', count: '2', shop: '店A' });
+  await page.getByRole('button', { name: '税抜10%' }).click();
+  await expect(page.getByLabel('単価', { exact: true })).toHaveText('19.24円 / 100g税込 327円');
+  await saveRecord(page);
+
+  await expect(page.getByRole('heading', { name: '洗剤A' })).toBeVisible();
+  await page.getByRole('button', { name: '値段を記録' }).click();
+  await fillRecord(page, { price: '450', amount: '3' });
+  await page.getByRole('button', { name: 'kg', exact: true }).click();
+  await page.getByRole('group', { name: '種類の候補' }).getByRole('button', { name: '詰め替え' }).click();
+  await page.getByRole('group', { name: '店の候補' }).getByRole('button', { name: '店A' }).click();
+  await saveRecord(page);
+  await expect(current(page)).toHaveCount(2);
+  await expect(current(page).first()).toContainText('15.00円 / 100g最安店A・詰め替え450円・3,000g');
+  await expect(current(page).nth(1)).toContainText('327円・850g × 2');
+  await page.reload();
+  await expect(current(page).first()).toContainText('最安');
+  await page.goBack();
+  await expect(page.locator('.product')).toContainText('洗剤A15.00円 / 100g店A');
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '単価比較' })).toBeVisible();
+});
+
+test('記録の変更・削除、特売の扱い、商品の変更・削除', async ({ page }) => {
+  await openCategory(page);
+  await page.getByRole('button', { name: '商品を追加' }).click();
+  await page.getByLabel('商品名').fill('洗剤B');
+  await fillRecord(page, { price: '400', amount: '1000', shop: '店A' });
+  await saveRecord(page);
+  await page.getByRole('button', { name: '値段を記録' }).click();
+  await fillRecord(page, { price: '200', amount: '1000', shop: '店A' });
+  await page.getByLabel('特売の値段').check();
+  await saveRecord(page);
+  await expect(current(page)).toHaveCount(1);
+  await expect(current(page)).toContainText('400円');
+  const past = page.getByRole('region', { name: '特売・過去の記録' }).locator('.record');
+  await expect(past).toContainText('200円');
+
+  await past.click();
+  await page.getByLabel('特売の値段').uncheck();
+  await page.getByLabel('値段（セット全体）').fill('380');
+  await saveRecord(page);
+  await expect(current(page)).toContainText('380円');
+  await expect(past).toContainText('400円');
+  await past.click();
+  await page.getByRole('button', { name: 'この記録を削除' }).click();
+  await page.getByRole('button', { name: 'やめる' }).click();
+  await page.getByRole('button', { name: 'この記録を削除' }).click();
+  await page.getByRole('button', { name: '削除する' }).click();
+  await expect(past).toHaveCount(0);
+
+  await page.getByRole('button', { name: '商品の変更' }).click();
+  await expect(page.getByRole('button', { name: 'mL', exact: true })).toBeDisabled();
+  await page.getByLabel('商品名').fill('洗剤C');
+  await page.getByRole('button', { name: '保存' }).click();
+  await expect(page.getByRole('heading', { name: '洗剤C' })).toBeVisible();
+  await page.getByRole('button', { name: '商品の変更' }).click();
+  await page.getByRole('button', { name: '商品を削除' }).click();
+  await page.getByRole('button', { name: '削除する' }).click();
+  await expect(page.getByText('商品はまだありません。')).toBeVisible();
+});
+
+test('書き出したファイルを読み込むと元に戻る。違うファイルは読み込まない', async ({ page }) => {
+  await openCategory(page);
+  await page.getByRole('button', { name: '商品を追加' }).click();
+  await page.getByLabel('商品名').fill('洗剤D');
+  await fillRecord(page, { price: '400', amount: '1000' });
+  await saveRecord(page);
+  await page.goBack(); await page.goBack();
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: /^書き出し/ }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^tanka-hikaku-\d{4}-\d{2}-\d{2}\.json$/);
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk as Buffer);
+  const input = page.getByLabel('バックアップのファイル');
+
+  await input.setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{"app":"techo"}') });
+  await expect(page.getByRole('dialog', { name: '読み込めませんでした' })).toBeVisible();
+  await page.getByRole('button', { name: '閉じる' }).click();
+  await page.goBack();
+  await addCategory(page, '後から追加');
+  await page.getByRole('button', { name: '設定', exact: true }).click();
+  await input.setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.concat(chunks) });
+  await expect(page.getByRole('dialog')).toContainText('カテゴリ2・商品1・記録1件');
+  await expect(page.getByRole('dialog')).toContainText('カテゴリ1・商品1・記録1件');
+  await page.getByRole('button', { name: '入れ替える' }).click();
+  await expect(page.locator('.toast')).toHaveText('読み込みました');
+  await page.goBack();
+  await expect.poll(() => names(page)).toEqual(['衣類洗剤']);
+});
+
+for (const width of [320, 390, 412]) test(`幅${width}pxで横にはみ出さない（商品と記録）`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 780 });
+  await openCategory(page);
+  await page.getByRole('button', { name: '商品を追加' }).click();
+  await page.getByLabel('商品名').fill('長い商品名'.repeat(10));
+  await fillRecord(page, { price: '9999999', amount: '12345.678', count: '9999', shop: 'とても長い店の名前'.repeat(5) });
+  await page.getByRole('button', { name: '税抜10%' }).click();
+  await page.getByLabel('特売の値段').check();
+  await noOverflow(page);
+  await saveRecord(page);
+  await expect(current(page)).toHaveCount(1);
+  await noOverflow(page);
+  await page.getByRole('button', { name: '値段を記録' }).click();
+  await saveRecord(page);
+  await noOverflow(page);
+  await page.goBack(); await page.goBack();
+  await expect(page.locator('.product')).toBeVisible();
+  await noOverflow(page);
+});

@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { addCategory, changeCategory, deleteCategory, emptyData, parseData, sortCategories, toTaxIncluded, type Data } from './model';
+import {
+  addCategory, addProduct, addRecord, changeCategory, changeProduct, changeRecord, deleteCategory, deleteProduct, deleteRecord, emptyData,
+  parseData, parseNumber, shopNames, sortCategories, splitRecords, toBaseAmount, toTaxIncluded, unitPrice, type Data, type PriceRecord,
+} from './model';
 
 const sample = (): Data => ({
   format: 1,
@@ -55,5 +58,77 @@ describe('カテゴリ', () => {
     data.records.push({ ...data.records[0], id: 'r2', productId: 'p2' });
     const next = deleteCategory(data, 'c');
     expect([next.categories, next.products, next.records].map(list => list.map(x => x.id))).toEqual([['c2'], ['p2'], ['r2']]);
+  });
+});
+
+let serial = 0;
+const record = (change: Partial<PriceRecord>): PriceRecord => ({ id: `r${++serial}`, productId: 'p', shop: '店A', kind: '', price: 300, inputPrice: 300, tax: 'in', amount: 500, count: 1, date: '2026-12-01', sale: false, createdAt: serial, ...change });
+const prices = (list: PriceRecord[]) => list.map(r => r.price);
+
+describe('数の入力', () => {
+  test.each([['298', 298], ['１，２９８', 1298], ['1.5', 1.5], ['.5', 0.5], [' 10 ', 10], ['0', null], ['', null], ['-5', null], ['abc', null], ['1.2.3', null], ['1e5', null]])('「%s」→ %s', (text, expected) => {
+    expect(parseNumber(text)).toBe(expected);
+  });
+  test('kg・L は g・mL に直し、小数の誤差を残さない', () => {
+    expect(toBaseAmount(1.35, 'kg')).toBe(1350);
+    expect(toBaseAmount(2.01, 'L')).toBe(2010);
+    expect(toBaseAmount(12.5, 'm')).toBe(12.5);
+    expect(toBaseAmount(0.0001, 'g')).toBeNull();
+  });
+});
+
+describe('単価', () => {
+  test('100g・100mL・1個・1枚・1m あたりで、セット数も含めて計算する', () => {
+    expect(unitPrice({ price: 510, amount: 850, count: 2 }, 'g')).toBeCloseTo(30);
+    expect(unitPrice({ price: 300, amount: 1500, count: 1 }, 'mL')).toBeCloseTo(20);
+    expect(unitPrice({ price: 360, amount: 18, count: 1 }, '個')).toBeCloseTo(20);
+    expect(unitPrice({ price: 400, amount: 200, count: 5 }, '枚')).toBeCloseTo(0.4);
+    expect(unitPrice({ price: 480, amount: 50, count: 12 }, 'm')).toBeCloseTo(0.8);
+  });
+});
+
+describe('同じ商品の中の並び順', () => {
+  test('値段ではなく単価の安い順', () => {
+    const { current } = splitRecords([record({ price: 300, amount: 500 }), record({ shop: '店B', price: 500, amount: 1000 }), record({ shop: '店C', price: 900, amount: 500, count: 4 })]);
+    expect(prices(current)).toEqual([900, 500, 300]);
+  });
+  test('店・種類・量・セット数の組み合わせごとに最新だけを比べ、古い安値は過去に回す', () => {
+    const { current, past } = splitRecords([record({ price: 200, date: '2026-01-01' }), record({ price: 350, date: '2026-12-01' }), record({ price: 320, kind: '詰め替え' }), record({ price: 600, count: 2 })]);
+    expect(prices(current)).toEqual([600, 320, 350]);
+    expect(prices(past)).toEqual([200]);
+  });
+  test('同じ日付なら後から入力した方が最新', () => {
+    expect(prices(splitRecords([record({ price: 310 }), record({ price: 330 })]).current)).toEqual([330]);
+  });
+  test('特売は、特売以外の記録があれば比べない。特売しかなければ使う', () => {
+    const normal = record({ price: 400, date: '2026-11-01' }), sale = record({ price: 100, date: '2026-12-20', sale: true });
+    expect(splitRecords([normal, sale])).toEqual({ current: [normal], past: [sale] });
+    expect(splitRecords([sale])).toEqual({ current: [sale], past: [] });
+  });
+  test('店が空欄の記録は1件ずつ別に扱う', () => {
+    expect(prices(splitRecords([record({ shop: '', price: 300 }), record({ shop: '', price: 200 })]).current)).toEqual([200, 300]);
+  });
+  test('単価が同じなら新しい順', () => {
+    expect(prices(splitRecords([record({ shop: 'A', price: 300, date: '2026-01-01' }), record({ shop: 'B', price: 600, amount: 1000, date: '2026-02-01' })]).current)).toEqual([600, 300]);
+  });
+});
+
+describe('商品と記録の変更・削除', () => {
+  test('記録がある商品は単位を変えられない。記録がなければ変えられる', () => {
+    const data = sample();
+    expect(() => changeProduct(data, 'p', { name: 'A', unit: 'mL', usage: null })).toThrow();
+    expect(changeProduct(data, 'p', { name: 'A2', unit: 'g', usage: 5 }).products[0]).toMatchObject({ name: 'A2', usage: 5 });
+    expect(changeProduct(deleteRecord(data, 'r'), 'p', { name: 'A', unit: 'mL', usage: null }).products[0].unit).toBe('mL');
+  });
+  test('追加・変更・削除', () => {
+    let data = addProduct(sample(), { id: 'p2', categoryId: 'c', name: 'B', unit: 'mL', usage: null }, record({ id: 'x', productId: 'p2', shop: '店B', createdAt: 9 }));
+    data = addRecord(data, record({ id: 'y', productId: 'p2', shop: '店B', createdAt: 10 }));
+    expect(shopNames(data)).toEqual(['店B', '店A']);
+    data = changeRecord(data, { ...data.records.find(r => r.id === 'y')!, price: 1 });
+    expect(data.records.map(r => r.price)).toEqual([327, 300, 1]);
+    expect(parseData(data)).toEqual(data);
+    data = deleteProduct(data, 'p2');
+    expect(data).toEqual(sample());
+    expect(() => addRecord(data, record({ productId: 'p2' }))).toThrow();
   });
 });
